@@ -155,11 +155,8 @@ export default function Operacoes() {
   const [modoDetalhado, setModoDetalhado] = useState(false);
   const [statusPontas, setStatusPontas] = useState({}); // { label: "ganhou" | "perdeu" | "anulado" }
   const [stakesCorrigidas, setStakesCorrigidas] = useState({}); // { label: "valor real digitado" }
-  const [coberturaAtiva, setCoberturaAtiva] = useState(false);
-  const [coberturaOdd, setCoberturaOdd] = useState("");
-  const [coberturaStake, setCoberturaStake] = useState("");
-  const [coberturaMoeda, setCoberturaMoeda] = useState("BRL");
-  const [coberturaResultado, setCoberturaResultado] = useState("ganhou"); // "ganhou" | "perdeu"
+  const [coberturas, setCoberturas] = useState([]); // [{ odd, stake, moeda, resultado }]
+  const coberturaAtiva = coberturas.length > 0;
 
   const SeletorMoedaMini = ({ value, onChange }) => (
     <div style={{ display: "flex", gap: 2, background: "#1a1e3a", border: "1px solid #2a2f52", borderRadius: 6, padding: 2 }}>
@@ -201,6 +198,27 @@ export default function Operacoes() {
     return o > 1 ? s * (o - 1) : 0;
   };
 
+  // várias coberturas por operação (duplo, triplo...): cada uma com seu próprio resultado
+  const coberturasDe = (op) => {
+    if (Array.isArray(op.coberturas) && op.coberturas.length) return op.coberturas.map((c) => ({ odd: c.odd ?? "", stake: c.stake ?? "", moeda: c.moeda || "BRL", resultado: c.resultado || "ganhou" }));
+    if (op.cobertura_odd != null) return [{ odd: op.cobertura_odd ?? "", stake: op.cobertura_stake ?? "", moeda: op.cobertura_moeda || "BRL", resultado: op.cobertura_resultado || "ganhou" }];
+    return [];
+  };
+  const covTotal = () => coberturas.reduce((a, c) => a + lucroCobertura(c.odd, c.stake, c.resultado, c.moeda), 0);
+  const payloadCobertura = () => {
+    const lista = coberturas.map((c) => ({ odd: Number(c.odd || 0), stake: Number(c.stake || 0), moeda: c.moeda, resultado: c.resultado, lucro: lucroCobertura(c.odd, c.stake, c.resultado, c.moeda) }));
+    const prim = lista[0];
+    return {
+      coberturas: lista.length ? lista : null,
+      cobertura_odd: prim ? prim.odd : null,
+      cobertura_stake: prim ? prim.stake : null,
+      cobertura_lucro: lista.length ? lista.reduce((a, c) => a + c.lucro, 0) : null,
+      cobertura_resultado: prim ? prim.resultado : null,
+      cobertura_moeda: prim ? prim.moeda : null,
+    };
+  };
+  const editarCob = (i, campo, valor) => setCoberturas((l) => l.map((c, j) => (j === i ? { ...c, [campo]: valor } : c)));
+
   const abrirResolver = (op) => {
     setResolvendoId(op.id);
     setLucroManual("");
@@ -208,60 +226,55 @@ export default function Operacoes() {
     setModoDetalhado(false);
     setStatusPontas({});
     setStakesCorrigidas({});
-    setCoberturaAtiva(op.cobertura_odd != null);
-    setCoberturaOdd(op.cobertura_odd ?? "");
-    setCoberturaStake(op.cobertura_stake ?? "");
-    setCoberturaMoeda(op.cobertura_moeda ?? "BRL");
-    setCoberturaResultado(op.cobertura_resultado ?? "ganhou");
+    setCoberturas(coberturasDe(op));
   };
 
   const CoberturaForm = () => (
     <div style={{ marginTop: 10, marginBottom: 10 }}>
-      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#b4b9d6", cursor: "pointer", marginBottom: coberturaAtiva ? 8 : 0 }}>
-        <input type="checkbox" checked={coberturaAtiva} onChange={(e) => setCoberturaAtiva(e.target.checked)} />
-        Teve cobertura/reaposta ao vivo (duplo green ou hedge)
-      </label>
-      {coberturaAtiva && (
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, border: "1px solid rgba(0,230,118,.2)", borderRadius: 8, padding: 10, background: "rgba(0,230,118,.02)" }}>
-          <Campo label="Odd da reaposta"><input type="number" step="0.01" value={coberturaOdd} onChange={(e) => setCoberturaOdd(e.target.value)} placeholder="ex: 1.25" className="input-field" /></Campo>
-          <Campo label="Valor apostado">
-            <div style={{ display: "flex", gap: 6 }}>
-              <input type="number" step="0.01" value={coberturaStake} onChange={(e) => setCoberturaStake(e.target.value)} placeholder="0,00" className="input-field" style={{ flex: 1 }} />
-              <SeletorMoedaMini value={coberturaMoeda} onChange={setCoberturaMoeda} />
+      <div style={{ fontSize: 12, color: "#b4b9d6", marginBottom: 8 }}>Coberturas / reapostas ao vivo (duplo, triplo, hedge) — cada uma com o seu resultado</div>
+      {coberturas.map((c, i) => {
+        const lc = lucroCobertura(c.odd, c.stake, c.resultado, c.moeda);
+        return (
+          <div key={i} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, border: "1px solid rgba(0,230,118,.2)", borderRadius: 8, padding: 10, background: "rgba(0,230,118,.02)", marginBottom: 8 }}>
+            <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, color: "#8b90b3", fontWeight: 600 }}>
+              <span>Cobertura {i + 1}</span>
+              <button onClick={() => setCoberturas((l) => l.filter((_, j) => j !== i))} style={{ background: "none", border: "none", color: "#ff5a6a", fontSize: 11 }}>remover</button>
             </div>
-          </Campo>
-          <div style={{ gridColumn: "1 / -1" }}>
-            <label style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "#8b90b3", fontWeight: 500, display: "block", marginBottom: 4 }}>
-              Essa reaposta, sozinha, ganhou ou perdeu?
-            </label>
-            <div style={{ display: "flex", gap: 6 }}>
-              <button onClick={() => setCoberturaResultado("ganhou")} style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, fontWeight: 600, border: `1px solid ${coberturaResultado === "ganhou" ? "#00e676" : "#2a2f52"}`, background: coberturaResultado === "ganhou" ? "rgba(52,211,153,.15)" : "transparent", color: coberturaResultado === "ganhou" ? "#00e676" : "#8b90b3" }}>Ganhou</button>
-              <button onClick={() => setCoberturaResultado("perdeu")} style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, fontWeight: 600, border: `1px solid ${coberturaResultado === "perdeu" ? "#ff5a6a" : "#2a2f52"}`, background: coberturaResultado === "perdeu" ? "rgba(244,63,94,.15)" : "transparent", color: coberturaResultado === "perdeu" ? "#ff5a6a" : "#8b90b3" }}>Perdeu</button>
+            <Campo label="Odd da reaposta"><input type="number" step="0.01" value={c.odd} onChange={(e) => editarCob(i, "odd", e.target.value)} placeholder="ex: 1.25" className="input-field" /></Campo>
+            <Campo label="Valor apostado">
+              <div style={{ display: "flex", gap: 6 }}>
+                <input type="number" step="0.01" value={c.stake} onChange={(e) => editarCob(i, "stake", e.target.value)} placeholder="0,00" className="input-field" style={{ flex: 1 }} />
+                <SeletorMoedaMini value={c.moeda} onChange={(m) => editarCob(i, "moeda", m)} />
+              </div>
+            </Campo>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <button onClick={() => editarCob(i, "resultado", "ganhou")} style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, fontWeight: 600, border: `1px solid ${c.resultado === "ganhou" ? "#00e676" : "#2a2f52"}`, background: c.resultado === "ganhou" ? "rgba(52,211,153,.15)" : "transparent", color: c.resultado === "ganhou" ? "#00e676" : "#8b90b3" }}>Ganhou</button>
+                <button onClick={() => editarCob(i, "resultado", "perdeu")} style={{ fontSize: 11, padding: "5px 10px", borderRadius: 6, fontWeight: 600, border: `1px solid ${c.resultado === "perdeu" ? "#ff5a6a" : "#2a2f52"}`, background: c.resultado === "perdeu" ? "rgba(244,63,94,.15)" : "transparent", color: c.resultado === "perdeu" ? "#ff5a6a" : "#8b90b3" }}>Perdeu</button>
+                <span style={{ fontSize: 11.5, color: "#8b90b3", marginLeft: 6 }}>resultado: <span className="mono" style={{ color: lc >= 0 ? "#00e676" : "#ff5a6a", fontWeight: 600 }}>{fmt(lc)}</span></span>
+              </div>
             </div>
-            <div style={{ fontSize: 10.5, color: "#6b7099", marginTop: 4 }}>Se você reapostou no time contrário ao que já tinha entrado (hedge), marque o resultado real dessa reaposta — não assuma que ela sempre ganha.</div>
           </div>
-          <div style={{ gridColumn: "1 / -1", fontSize: 11.5, color: "#8b90b3" }}>
-            Resultado dessa cobertura: <span className="mono" style={{ color: lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda) >= 0 ? "#00e676" : "#ff5a6a", fontWeight: 600 }}>{fmt(lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda))}</span>
-          </div>
-        </div>
+        );
+      })}
+      <button onClick={() => setCoberturas((l) => [...l, { odd: "", stake: "", moeda: "BRL", resultado: "ganhou" }])} style={{ fontSize: 11.5, padding: "6px 12px", borderRadius: 6, border: "1px dashed #2a2f52", background: "transparent", color: "#00e676", fontWeight: 600 }}>+ adicionar cobertura</button>
+      {coberturas.length > 1 && (
+        <div style={{ fontSize: 11.5, color: "#8b90b3", marginTop: 8 }}>Soma das coberturas: <span className="mono" style={{ color: covTotal() >= 0 ? "#00e676" : "#ff5a6a", fontWeight: 600 }}>{fmt(covTotal())}</span></div>
       )}
+      <div style={{ fontSize: 10.5, color: "#6b7099", marginTop: 6 }}>Marque o resultado real de cada reaposta: no triplo, uma pode ter perdido e a outra ganhado.</div>
     </div>
   );
 
   const confirmarResolucao = async (op, opcaoEscolhida, lucroOverride) => {
     const fatorManual = lucroManualMoeda === "USD" ? usdToBrl : 1;
     const base = lucroOverride !== null && lucroOverride !== "" ? Number(lucroOverride) * fatorManual : opcaoEscolhida.lucro;
-    const covLucro = coberturaAtiva ? lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda) : 0;
+    const covLucro = covTotal();
     const { error } = await supabase.from("operacoes").update({
       status: "finalizado",
       escolhida: opcaoEscolhida.label,
       lucro: base + covLucro,
       lucro_base: base,
-      cobertura_odd: coberturaAtiva ? Number(coberturaOdd || 0) : null,
-      cobertura_stake: coberturaAtiva ? Number(coberturaStake || 0) : null,
-      cobertura_lucro: coberturaAtiva ? covLucro : null,
-      cobertura_resultado: coberturaAtiva ? coberturaResultado : null,
-      cobertura_moeda: coberturaAtiva ? coberturaMoeda : null,
+      ...payloadCobertura(),
     }).eq("id", op.id);
     if (error) { alert("Erro ao salvar: " + error.message); return; }
     setResolvendoId(null);
@@ -270,15 +283,11 @@ export default function Operacoes() {
 
   const salvarCobertura = async (op) => {
     const base = op.lucro_base != null ? Number(op.lucro_base) : Number(op.lucro || 0);
-    const covLucro = coberturaAtiva ? lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda) : 0;
+    const covLucro = covTotal();
     const { error } = await supabase.from("operacoes").update({
       lucro: base + covLucro,
       lucro_base: base,
-      cobertura_odd: coberturaAtiva ? Number(coberturaOdd || 0) : null,
-      cobertura_stake: coberturaAtiva ? Number(coberturaStake || 0) : null,
-      cobertura_lucro: coberturaAtiva ? covLucro : null,
-      cobertura_resultado: coberturaAtiva ? coberturaResultado : null,
-      cobertura_moeda: coberturaAtiva ? coberturaMoeda : null,
+      ...payloadCobertura(),
     }).eq("id", op.id);
     if (error) { alert("Erro ao salvar: " + error.message); return; }
     setEditandoCoberturaId(null);
@@ -287,11 +296,7 @@ export default function Operacoes() {
 
   const abrirEdicaoCobertura = (op) => {
     setEditandoCoberturaId(op.id);
-    setCoberturaAtiva(op.cobertura_odd != null);
-    setCoberturaOdd(op.cobertura_odd ?? "");
-    setCoberturaStake(op.cobertura_stake ?? "");
-    setCoberturaMoeda(op.cobertura_moeda ?? "BRL");
-    setCoberturaResultado(op.cobertura_resultado ?? "ganhou");
+    setCoberturas(coberturasDe(op));
   };
 
   // pontas: têm stakeBRL/payoutBRL (só op lançada pela Múltiplas casas, depois dessa atualização)
@@ -327,7 +332,7 @@ export default function Operacoes() {
 
   const confirmarResolucaoDetalhada = async (op) => {
     const base = calcularLucroDetalhado(op);
-    const covLucro = coberturaAtiva ? lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda) : 0;
+    const covLucro = covTotal();
     const escolhidaResumo = (op.opcoes || [])
       .map((o) => `${o.label}: ${statusPontas[o.label] || "perdeu"}`)
       .join(", ");
@@ -336,11 +341,7 @@ export default function Operacoes() {
       escolhida: escolhidaResumo,
       lucro: base + covLucro,
       lucro_base: base,
-      cobertura_odd: coberturaAtiva ? Number(coberturaOdd || 0) : null,
-      cobertura_stake: coberturaAtiva ? Number(coberturaStake || 0) : null,
-      cobertura_lucro: coberturaAtiva ? covLucro : null,
-      cobertura_resultado: coberturaAtiva ? coberturaResultado : null,
-      cobertura_moeda: coberturaAtiva ? coberturaMoeda : null,
+      ...payloadCobertura(),
     }).eq("id", op.id);
     if (error) { alert("Erro ao salvar: " + error.message); return; }
     setResolvendoId(null);
@@ -400,7 +401,7 @@ export default function Operacoes() {
               return st === "ganhou" ? Number(o.payoutBRL || 0) : st === "anulado" ? Number(o.stakeBRL || 0) : Number(o.cashbackBRL || 0);
             };
             const totalGanho = pontas.reduce((acc, o) => acc + retorno(o), 0);
-            const covLucro = coberturaAtiva ? lucroCobertura(coberturaOdd, coberturaStake, coberturaResultado, coberturaMoeda) : 0;
+            const covLucro = covTotal();
             const lucroFinal = calcularLucroDetalhado(op) + covLucro;
             const chips = ["#2f80c9", "#9b59b6", "#e67e22", "#16a085", "#c0392b"];
             const opcoesRes = [
@@ -589,9 +590,12 @@ export default function Operacoes() {
                 })}
               </div>
             )}
-            {o.cobertura_odd != null && (
-              <div className="mono" style={{ fontSize: 11, marginBottom: 10, color: Number(o.cobertura_lucro) >= 0 ? "#00e676" : "#ff5a6a" }}>
-                cobertura: {Number(o.cobertura_lucro) >= 0 ? "+" : ""}{fmt(o.cobertura_lucro)}
+            {coberturasDe(o).length > 0 && (
+              <div className="mono" style={{ fontSize: 11, marginBottom: 10 }}>
+                {coberturasDe(o).map((c, i) => {
+                  const lc = lucroCobertura(c.odd, c.stake, c.resultado, c.moeda);
+                  return <div key={i} style={{ color: lc >= 0 ? "#00e676" : "#ff5a6a" }}>cobertura {coberturasDe(o).length > 1 ? i + 1 : ""} @{Number(c.odd).toFixed(2)} · {c.resultado === "perdeu" ? "perdeu" : "ganhou"}: {lc >= 0 ? "+" : ""}{fmt(lc)}</div>;
+                })}
               </div>
             )}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -602,8 +606,8 @@ export default function Operacoes() {
               ) : (
                 <>
                   {(o.opcoes || []).length > 0 && <button onClick={() => abrirResolver(o)} style={btn}>editar resultado</button>}
-                  <button onClick={() => (editandoCoberturaId === o.id ? setEditandoCoberturaId(null) : abrirEdicaoCobertura(o))} style={{ ...btn, color: o.cobertura_odd != null ? "#7dffb3" : "#fff" }}>
-                    {o.cobertura_odd != null ? "editar cobertura" : "+ cobertura"}
+                  <button onClick={() => (editandoCoberturaId === o.id ? setEditandoCoberturaId(null) : abrirEdicaoCobertura(o))} style={{ ...btn, color: coberturasDe(o).length > 0 ? "#7dffb3" : "#fff" }}>
+                    {coberturasDe(o).length > 0 ? "editar coberturas" : "+ cobertura"}
                   </button>
                   <button onClick={() => alternarForaMedia(o)} title="Marcar bônus ou lucro por duplo/handicap pra não entrar na perda média" style={{ ...btn, color: o.fora_media ? "#7dffb3" : "#fff" }}>
                     {o.fora_media ? "voltar a contar na média" : "tirar da média"}

@@ -15,7 +15,7 @@ const fmtMoeda = (v, moeda) => (moeda === "USD" ? fmtUSD(v) : moeda === "EUR" ? 
 const sim = (m) => (m === "USD" ? "US$" : m === "EUR" ? "€" : "R$");
 
 
-const novaEntrada = () => ({ id: uid(), odd: "", stake: "" });
+const novaEntrada = () => ({ id: uid(), odd: "", stake: "", freebet: false });
 
 const novaCasa = (nome = "") => ({
   id: uid(),
@@ -38,7 +38,15 @@ const totaisCasa = (c) => {
   const totalStake = c.entradas.reduce((acc, e) => acc + Number(e.stake || 0), 0);
   const somaPonderada = c.entradas.reduce((acc, e) => acc + Number(e.stake || 0) * Number(e.odd || 0), 0);
   const oddMedia = totalStake > 0 ? somaPonderada / totalStake : 0;
-  return { totalStake, oddMedia };
+  // cada entrada pode ser freebet (devolve só o ganho) ou dinheiro real (devolve stake + ganho)
+  const fatorCom = 1 - Number(c.comissao || 0) / 100;
+  const real = c.entradas.reduce((acc, e) => acc + (e.freebet ? 0 : Number(e.stake || 0)), 0);
+  const payout = c.entradas.reduce((acc, e) => {
+    const st = Number(e.stake || 0);
+    return acc + (e.freebet ? 0 : st) + st * (Number(e.odd || 0) - 1) * fatorCom;
+  }, 0);
+  const temFreebet = c.entradas.some((e) => e.freebet);
+  return { totalStake, oddMedia, real, payout, temFreebet };
 };
 
 export default function Calculadora() {
@@ -346,10 +354,9 @@ export default function Calculadora() {
 
     const outras = casaObj.entradas.filter((e) => e.id !== entradaId);
     const S0 = outras.reduce((acc, e) => acc + Number(e.stake || 0), 0);
-    const W0 = outras.reduce((acc, e) => acc + Number(e.stake || 0) * Number(e.odd || 0), 0);
     const factor = 1 - Number(casaObj.comissao || 0) / 100;
-    const mX = 1 + (oddX - 1) * factor;
-    const C0 = S0 + factor * (W0 - S0);
+    const mX = (entrada.freebet ? 0 : 1) + (oddX - 1) * factor;
+    const C0 = outras.reduce((acc, e) => acc + (e.freebet ? 0 : Number(e.stake || 0)) + Number(e.stake || 0) * (Number(e.odd || 0) - 1) * factor, 0);
     const cI = casaObj.cashback_ativo ? (Number(casaObj.cashback_pct || 0) / 100) * (Number(casaObj.conversao_pct || 0) / 100) : 0;
     const fatorEsta = fator(casaObj.moeda);
 
@@ -452,13 +459,13 @@ export default function Calculadora() {
           stake: totalStake || null,
           moeda: c.moeda,
           fixado: c.fixado,
-          freebet: c.freebet,
+          freebet: c.entradas.length > 0 && c.entradas.every((e) => e.freebet),
           cashback_ativo: c.cashback_ativo,
           cashback_pct: c.cashback_pct === "" ? null : c.cashback_pct,
           conversao_pct: c.conversao_pct === "" ? null : c.conversao_pct,
           teto: c.teto === "" ? null : c.teto,
           pagamento_antecipado: c.pagamento_antecipado === "" ? null : c.pagamento_antecipado,
-          entradas: c.entradas.map((e) => ({ odd: e.odd, stake: e.stake })),
+          entradas: c.entradas.map((e) => ({ odd: e.odd, stake: e.stake, freebet: !!e.freebet })),
         };
       });
       const { error: insErr } = await supabase.from("casas_calculo").insert(rows);
@@ -552,7 +559,7 @@ export default function Calculadora() {
           teto: c.teto ?? "",
           pagamento_antecipado: c.pagamento_antecipado ?? "",
           entradas: Array.isArray(c.entradas) && c.entradas.length
-            ? c.entradas.map((e) => ({ id: uid(), odd: e.odd ?? "", stake: e.stake ?? "" }))
+            ? c.entradas.map((e) => ({ id: uid(), odd: e.odd ?? "", stake: e.stake ?? "", freebet: e.freebet ?? !!c.freebet }))
             : [{ id: uid(), odd: c.odd ?? "", stake: c.stake ?? "" }],
         })));
       }
@@ -571,10 +578,14 @@ export default function Calculadora() {
   const calc = useMemo(() => {
     const totais = casas.map((c) => totaisCasa(c));
     const totaisBRL = casas.map((c, i) => totais[i].totalStake * (fator(c.moeda)));
-    const dinheiroRealBRL = casas.map((c, i) => (c.freebet ? 0 : totaisBRL[i]));
-    const m = casas.map((c, i) => c.freebet
-      ? (totais[i].oddMedia - 1) * (1 - Number(c.comissao || 0) / 100)
-      : 1 + (totais[i].oddMedia - 1) * (1 - Number(c.comissao || 0) / 100));
+    const dinheiroRealBRL = casas.map((c, i) => totais[i].real * fator(c.moeda));
+    const m = casas.map((c, i) => {
+      if (totais[i].totalStake > 0) return totais[i].payout / totais[i].totalStake;
+      const odds = c.entradas.map((e) => Number(e.odd || 0)).filter(Boolean);
+      const o = odds.length ? odds.reduce((a, b) => a + b, 0) / odds.length : 0;
+      const fb = c.entradas.length > 0 && c.entradas.every((e) => e.freebet);
+      return (fb ? 0 : 1) + (o - 1) * (1 - Number(c.comissao || 0) / 100);
+    });
     const cRate = casas.map((c) => (c.cashback_ativo ? (Number(c.cashback_pct || 0) / 100) * (Number(c.conversao_pct || 0) / 100) : 0));
     const k = casas.map((_, i) => m[i] - cRate[i]);
     return { m, cRate, k, totais, totaisBRL, dinheiroRealBRL };
@@ -627,7 +638,7 @@ export default function Calculadora() {
       return {
         id: c.id, nome: c.nome, oddMedia: totais[i].oddMedia, numEntradas: c.entradas.length,
         comissao: c.comissao, stakeNative: totais[i].totalStake, moeda: c.moeda, stakeBRL: stakesBRL[i],
-        freebet: c.freebet, cashbackPct: c.cashback_ativo ? c.cashback_pct : null, deficit, seguro, lucro, roi,
+        freebet: totais[i].temFreebet, cashbackPct: c.cashback_ativo ? c.cashback_pct : null, deficit, seguro, lucro, roi,
         payoutBRL: payout, cashbackOwnBRL: cashbackValor[i], dinheiroRealBRL: dinheiroReal[i],
       };
     });
@@ -1200,6 +1211,11 @@ export default function Calculadora() {
                     placeholder="stake" className="input-field" style={{ flex: 1, opacity: !c.fixado && casas.some((x) => x.fixado) ? 0.4 : 1 }}
                   />
                   <button
+                    onClick={() => updateEntrada(c.id, e.id, { freebet: !e.freebet })}
+                    title={e.freebet ? "Aposta grátis: devolve só o ganho (clique p/ voltar a dinheiro real)" : "Dinheiro real (clique p/ marcar como aposta grátis)"}
+                    style={{ padding: "5px 7px", borderRadius: 6, border: `1px solid ${e.freebet ? "#f59e0b" : "#2a2f52"}`, background: e.freebet ? "rgba(245,158,11,.15)" : "none", color: e.freebet ? "#f59e0b" : "#6b7099", fontSize: 10, fontWeight: 700, flexShrink: 0 }}
+                  >FB</button>
+                  <button
                     onClick={() => resolverEntrada(c.id, e.id)}
                     title="calcular valor necessário pra equilibrar com outra casa travada"
                     style={{ padding: 6, borderRadius: 6, border: "1px solid #2a2f52", background: "none", color: "#00e676", flexShrink: 0 }}
@@ -1233,10 +1249,7 @@ export default function Calculadora() {
               </button>
             </div>
 
-            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4, marginBottom: 8, fontSize: 12, color: "#b4b9d6", cursor: "pointer" }}>
-              <input type="checkbox" checked={c.freebet} onChange={(e) => updateCasa(c.id, { freebet: e.target.checked })} />
-              Essa é uma aposta grátis (freebet) — stake não é devolvida
-            </label>
+            <div style={{ fontSize: 10.5, color: "#6b7099", marginBottom: 8 }}>FB = entrada de aposta grátis (devolve só o ganho). Misture FB e dinheiro real na mesma ponta.</div>
 
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, fontSize: 12, color: "#b4b9d6", cursor: "pointer" }}>
               <input type="checkbox" checked={c.cashback_ativo} onChange={(e) => updateCasa(c.id, { cashback_ativo: e.target.checked })} />

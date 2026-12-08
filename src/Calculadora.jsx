@@ -1224,10 +1224,10 @@ export default function Calculadora() {
                   >FB</button>
                   <button
                     onClick={() => resolverEntrada(c.id, e.id)}
-                    title="calcular valor necessário pra equilibrar com outra casa travada"
-                    style={{ padding: 6, borderRadius: 6, border: "1px solid #2a2f52", background: "none", color: "#00e676", flexShrink: 0 }}
+                    title="Calcula o valor desta entrada pra equilibrar com a casa que estiver travada (trave uma casa antes)"
+                    style={{ display: "flex", alignItems: "center", gap: 4, padding: "5px 9px", borderRadius: 6, border: "1px solid rgba(0,230,118,.4)", background: "rgba(0,230,118,.08)", color: "#00e676", fontSize: 11, fontWeight: 700, flexShrink: 0 }}
                   >
-                    <Calculator size={12} />
+                    <Calculator size={12} /> Equilibrar
                   </button>
                   {c.entradas.length > 1 && (
                     <button onClick={() => removeEntrada(c.id, e.id)} style={{ background: "none", border: "none", color: "#4a5080" }}><X size={13} /></button>

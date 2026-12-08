@@ -1204,15 +1204,19 @@ export default function Calculadora() {
             </label>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
               {c.entradas.map((e) => (
-                <div key={e.id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input type="number" step="0.01" value={e.odd} onChange={(ev) => updateEntrada(c.id, e.id, { odd: ev.target.value })} placeholder="odd" className="input-field" style={{ width: 70 }} />
+                <div key={e.id} style={{ display: "flex", flexDirection: "column", gap: 6, padding: 8, borderRadius: 8, border: "1px solid #23274a", background: "rgba(255,255,255,.015)" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <input type="number" step="0.01" value={e.odd} onChange={(ev) => updateEntrada(c.id, e.id, { odd: ev.target.value })} placeholder="odd" className="input-field" style={{ width: 80 }} />
                   <input
                     type="number" step="0.01" value={e.stake}
                     disabled={!c.fixado && casas.some((x) => x.fixado)}
                     onChange={(ev) => updateEntrada(c.id, e.id, { stake: ev.target.value })}
                     placeholder="stake" className="input-field" style={{ flex: 1, minWidth: 60, opacity: !c.fixado && casas.some((x) => x.fixado) ? 0.4 : 1 }}
                   />
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <SeletorMoeda value={e.moeda || c.moeda} onChange={(m) => updateEntrada(c.id, e.id, { moeda: m })} />
+                  <div style={{ flex: 1 }} />
                   <button
                     onClick={() => updateEntrada(c.id, e.id, { freebet: !e.freebet })}
                     title={e.freebet ? "Aposta grátis: devolve só o ganho (clique p/ voltar a dinheiro real)" : "Dinheiro real (clique p/ marcar como aposta grátis)"}
@@ -1228,6 +1232,7 @@ export default function Calculadora() {
                   {c.entradas.length > 1 && (
                     <button onClick={() => removeEntrada(c.id, e.id)} style={{ background: "none", border: "none", color: "#4a5080" }}><X size={13} /></button>
                   )}
+                  </div>
                 </div>
               ))}
             </div>

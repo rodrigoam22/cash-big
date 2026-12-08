@@ -15,7 +15,7 @@ const fmtMoeda = (v, moeda) => (moeda === "USD" ? fmtUSD(v) : moeda === "EUR" ? 
 const sim = (m) => (m === "USD" ? "US$" : m === "EUR" ? "€" : "R$");
 
 
-const novaEntrada = () => ({ id: uid(), odd: "", stake: "", freebet: false });
+const novaEntrada = (moeda) => ({ id: uid(), odd: "", stake: "", freebet: false, ...(moeda ? { moeda } : {}) });
 
 const novaCasa = (nome = "") => ({
   id: uid(),
@@ -34,18 +34,19 @@ const novaCasa = (nome = "") => ({
 });
 
 // totais na moeda NATIVA da própria casa — odd média não depende de moeda
-const totaisCasa = (c) => {
-  const totalStake = c.entradas.reduce((acc, e) => acc + Number(e.stake || 0), 0);
-  const somaPonderada = c.entradas.reduce((acc, e) => acc + Number(e.stake || 0) * Number(e.odd || 0), 0);
-  const oddMedia = totalStake > 0 ? somaPonderada / totalStake : 0;
-  // cada entrada pode ser freebet (devolve só o ganho) ou dinheiro real (devolve stake + ganho)
+// totais na moeda da casa (c.moeda); cada entrada pode estar em outra moeda (fx converte pra R$)
+const totaisCasa = (c, fx = () => 1) => {
   const fatorCom = 1 - Number(c.comissao || 0) / 100;
-  const real = c.entradas.reduce((acc, e) => acc + (e.freebet ? 0 : Number(e.stake || 0)), 0);
-  const payout = c.entradas.reduce((acc, e) => {
-    const st = Number(e.stake || 0);
-    return acc + (e.freebet ? 0 : st) + st * (Number(e.odd || 0) - 1) * fatorCom;
-  }, 0);
-  const temFreebet = c.entradas.some((e) => e.freebet);
+  const base = fx(c.moeda) || 1;
+  let totalStake = 0, somaPonderada = 0, real = 0, payout = 0, temFreebet = false;
+  c.entradas.forEach((e) => {
+    const st = Number(e.stake || 0) * (fx(e.moeda || c.moeda) / base);
+    const od = Number(e.odd || 0);
+    totalStake += st; somaPonderada += st * od;
+    if (!e.freebet) real += st; else temFreebet = true;
+    payout += (e.freebet ? 0 : st) + st * (od - 1) * fatorCom;
+  });
+  const oddMedia = totalStake > 0 ? somaPonderada / totalStake : 0;
   return { totalStake, oddMedia, real, payout, temFreebet };
 };
 
@@ -341,7 +342,7 @@ export default function Calculadora() {
   const addCasa = () => setCasas((prev) => [...prev, novaCasa(`Casa ${prev.length + 1}`)]);
   const removeCasa = (id) => setCasas((prev) => (prev.length > 2 ? prev.filter((c) => c.id !== id) : prev));
 
-  const addEntrada = (casaId) => setCasas((prev) => prev.map((c) => (c.id === casaId ? { ...c, entradas: [...c.entradas, novaEntrada()] } : c)));
+  const addEntrada = (casaId) => setCasas((prev) => prev.map((c) => (c.id === casaId ? { ...c, entradas: [...c.entradas, novaEntrada(c.moeda)] } : c)));
   const removeEntrada = (casaId, entradaId) => setCasas((prev) => prev.map((c) => (c.id === casaId && c.entradas.length > 1 ? { ...c, entradas: c.entradas.filter((e) => e.id !== entradaId) } : c)));
   const updateEntrada = (casaId, entradaId, patch) => setCasas((prev) => prev.map((c) => (c.id === casaId ? { ...c, entradas: c.entradas.map((e) => (e.id === entradaId ? { ...e, ...patch } : e)) } : c)));
 
@@ -353,12 +354,13 @@ export default function Calculadora() {
     if (!oddX) return;
 
     const outras = casaObj.entradas.filter((e) => e.id !== entradaId);
-    const S0 = outras.reduce((acc, e) => acc + Number(e.stake || 0), 0);
+    const fatorEsta = fator(casaObj.moeda);
+    const toCasa = (e) => Number(e.stake || 0) * (fator(e.moeda || casaObj.moeda) / fatorEsta);
+    const S0 = outras.reduce((acc, e) => acc + toCasa(e), 0);
     const factor = 1 - Number(casaObj.comissao || 0) / 100;
     const mX = (entrada.freebet ? 0 : 1) + (oddX - 1) * factor;
-    const C0 = outras.reduce((acc, e) => acc + (e.freebet ? 0 : Number(e.stake || 0)) + Number(e.stake || 0) * (Number(e.odd || 0) - 1) * factor, 0);
+    const C0 = outras.reduce((acc, e) => acc + (e.freebet ? 0 : toCasa(e)) + toCasa(e) * (Number(e.odd || 0) - 1) * factor, 0);
     const cI = casaObj.cashback_ativo ? (Number(casaObj.cashback_pct || 0) / 100) * (Number(casaObj.conversao_pct || 0) / 100) : 0;
-    const fatorEsta = fator(casaObj.moeda);
 
     const anchorIdx = casas.findIndex((c, i) => i !== casaIdx && c.fixado && calc.totaisBRL[i] > 0);
     if (anchorIdx === -1) return; // sem nenhuma outra casa travada como referência
@@ -368,7 +370,7 @@ export default function Calculadora() {
     if (denom === 0) return;
     const x = (K / fatorEsta - C0 + cI * S0) / denom;
 
-    updateEntrada(casaId, entradaId, { stake: Math.max(0, x).toFixed(2) });
+    updateEntrada(casaId, entradaId, { stake: (Math.max(0, x) * fatorEsta / (fator(entrada.moeda || casaObj.moeda) || 1)).toFixed(2) });
   };
 
   const novoCalculo = () => {
@@ -449,7 +451,7 @@ export default function Calculadora() {
 
     if (modo === "multiplas") {
       const rows = casas.map((c, i) => {
-        const { totalStake, oddMedia } = totaisCasa(c);
+        const { totalStake, oddMedia } = totaisCasa(c, fator);
         return {
           calculo_id: calculoId,
           ordem: i,
@@ -465,7 +467,7 @@ export default function Calculadora() {
           conversao_pct: c.conversao_pct === "" ? null : c.conversao_pct,
           teto: c.teto === "" ? null : c.teto,
           pagamento_antecipado: c.pagamento_antecipado === "" ? null : c.pagamento_antecipado,
-          entradas: c.entradas.map((e) => ({ odd: e.odd, stake: e.stake, freebet: !!e.freebet })),
+          entradas: c.entradas.map((e) => ({ odd: e.odd, stake: e.stake, freebet: !!e.freebet, moeda: e.moeda || c.moeda })),
         };
       });
       const { error: insErr } = await supabase.from("casas_calculo").insert(rows);
@@ -559,7 +561,7 @@ export default function Calculadora() {
           teto: c.teto ?? "",
           pagamento_antecipado: c.pagamento_antecipado ?? "",
           entradas: Array.isArray(c.entradas) && c.entradas.length
-            ? c.entradas.map((e) => ({ id: uid(), odd: e.odd ?? "", stake: e.stake ?? "", freebet: e.freebet ?? !!c.freebet }))
+            ? c.entradas.map((e) => ({ id: uid(), odd: e.odd ?? "", stake: e.stake ?? "", freebet: e.freebet ?? !!c.freebet, moeda: e.moeda || c.moeda || "BRL" }))
             : [{ id: uid(), odd: c.odd ?? "", stake: c.stake ?? "" }],
         })));
       }
@@ -576,7 +578,7 @@ export default function Calculadora() {
 
   // ---------- cálculo (modo múltiplas casas) ----------
   const calc = useMemo(() => {
-    const totais = casas.map((c) => totaisCasa(c));
+    const totais = casas.map((c) => totaisCasa(c, fator));
     const totaisBRL = casas.map((c, i) => totais[i].totalStake * (fator(c.moeda)));
     const dinheiroRealBRL = casas.map((c, i) => totais[i].real * fator(c.moeda));
     const m = casas.map((c, i) => {
@@ -612,7 +614,7 @@ export default function Calculadora() {
         const fator = alvoNative / atualNative;
         return { ...c, entradas: c.entradas.map((e) => ({ ...e, stake: e.stake === "" ? "" : (Number(e.stake) * fator).toFixed(2) })) };
       }
-      return { ...c, entradas: c.entradas.map((e, idx) => (idx === 0 ? { ...e, stake: alvoNative.toFixed(2) } : e)) };
+      return { ...c, entradas: c.entradas.map((e, idx) => (idx === 0 ? { ...e, stake: (alvoNative * fatorC / (fator(e.moeda || c.moeda) || 1)).toFixed(2) } : e)) };
     }));
   };
 
@@ -1186,7 +1188,7 @@ export default function Calculadora() {
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
               <span style={{ fontSize: 11.5, fontWeight: 500, color: "#2dd4bf" }}>Casa {idx + 1}</span>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <SeletorMoeda value={c.moeda} onChange={(m) => updateCasa(c.id, { moeda: m })} />
+                <SeletorMoeda value={c.moeda} onChange={(m) => setCasas((prev) => prev.map((x) => (x.id === c.id ? { ...x, moeda: m, entradas: x.entradas.map((e) => ({ ...e, moeda: m })) } : x)))} />
                 {casas.length > 2 && <button onClick={() => removeCasa(c.id)} style={{ background: "none", border: "none", color: "#4a5080" }}><X size={14} /></button>}
               </div>
             </div>
@@ -1198,7 +1200,7 @@ export default function Calculadora() {
             </div>
 
             <label style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "#8b90b3", fontWeight: 500, display: "block", marginBottom: 4 }}>
-              Entradas (odd + stake em {sim(c.moeda)})
+              Entradas (odd + stake, cada uma na sua moeda)
             </label>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 6 }}>
               {c.entradas.map((e) => (
@@ -1208,8 +1210,9 @@ export default function Calculadora() {
                     type="number" step="0.01" value={e.stake}
                     disabled={!c.fixado && casas.some((x) => x.fixado)}
                     onChange={(ev) => updateEntrada(c.id, e.id, { stake: ev.target.value })}
-                    placeholder="stake" className="input-field" style={{ flex: 1, opacity: !c.fixado && casas.some((x) => x.fixado) ? 0.4 : 1 }}
+                    placeholder="stake" className="input-field" style={{ flex: 1, minWidth: 60, opacity: !c.fixado && casas.some((x) => x.fixado) ? 0.4 : 1 }}
                   />
+                  <SeletorMoeda value={e.moeda || c.moeda} onChange={(m) => updateEntrada(c.id, e.id, { moeda: m })} />
                   <button
                     onClick={() => updateEntrada(c.id, e.id, { freebet: !e.freebet })}
                     title={e.freebet ? "Aposta grátis: devolve só o ganho (clique p/ voltar a dinheiro real)" : "Dinheiro real (clique p/ marcar como aposta grátis)"}
@@ -1234,12 +1237,12 @@ export default function Calculadora() {
 
             {c.entradas.length > 1 && (
               <div style={{ fontSize: 11, color: "#8b90b3", marginBottom: 4 }} className="mono">
-                Odd média: <span style={{ color: "#e4e4e7" }}>{totaisCasa(c).oddMedia.toFixed(4)}</span> · Stake total: <span style={{ color: "#e4e4e7" }}>{fmtMoeda(totaisCasa(c).totalStake, c.moeda)}</span>
+                Odd média: <span style={{ color: "#e4e4e7" }}>{totaisCasa(c, fator).oddMedia.toFixed(4)}</span> · Stake total: <span style={{ color: "#e4e4e7" }}>{fmtMoeda(totaisCasa(c, fator).totalStake, c.moeda)}</span>
               </div>
             )}
             {c.moeda !== "BRL" && (
               <div style={{ fontSize: 10.5, color: "#6b7099", marginBottom: 8 }} className="mono">
-                ≈ {fmt(totaisCasa(c).totalStake * usdToBrl)}
+                ≈ {fmt(totaisCasa(c, fator).totalStake * fator(c.moeda))}
               </div>
             )}
 

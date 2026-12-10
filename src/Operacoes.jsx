@@ -138,6 +138,7 @@ export default function Operacoes() {
           apostado: stake,
           lucro: (novo.lucro === "" ? 0 : Number(novo.lucro)) * fator + covTotal(),
           lucro_base: (novo.lucro === "" ? 0 : Number(novo.lucro)) * fator,
+          ...(novo.odd !== "" ? { opcoes: [{ label: "Entrada", lucro: (novo.lucro === "" ? 0 : Number(novo.lucro)) * fator, odd: Number(novo.odd), stakeNative, moeda: novo.moeda, stakeBRL: stake }] } : {}),
           status: "finalizado",
           fora_media: !!novo.bonus,
           ...(coberturas.length ? payloadCobertura() : {}),
@@ -676,9 +677,8 @@ export default function Operacoes() {
                 <SeletorMoedaMini value={novo.moeda} onChange={(m) => setNovo({ ...novo, moeda: m })} />
               </div>
             </Campo>
-            {novo.modo === "pendente" ? (
-              <Campo label="Odd"><input type="number" step="0.01" value={novo.odd} onChange={(e) => setNovo({ ...novo, odd: e.target.value })} placeholder="ex: 1.80" className="input-field" /></Campo>
-            ) : (
+            <Campo label="Odd apostada"><input type="number" step="0.01" value={novo.odd} onChange={(e) => setNovo({ ...novo, odd: e.target.value })} placeholder="ex: 1.80" className="input-field" /></Campo>
+            {novo.modo !== "pendente" && (
               <Campo label={`Lucro (${novo.moeda === "USD" ? "US$" : "R$"})`}><input type="number" step="0.01" value={novo.lucro} onChange={(e) => setNovo({ ...novo, lucro: e.target.value })} placeholder="0,00" className="input-field" /></Campo>
             )}
           </div>

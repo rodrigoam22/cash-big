@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "./supabase";
 import { buscarCotacao, lerCache } from "./cotacao";
 import { COMPETICOES } from "./ligas";
-import { Check, Trophy } from "lucide-react";
+import { Check, Trophy, ChevronLeft, ChevronRight } from "lucide-react";
 
 const fmtBRL = (v) => (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const fmtUSD = (v) => (Number(v) || 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -47,18 +47,25 @@ const timesDaOp = (o) => {
 };
 
 const cardBox = { background: "#151833", border: "1px solid #2a2f52", borderRadius: 12, padding: 16 };
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const pad2 = (n) => String(n).padStart(2, "0");
+const diaSemana = (dataStr) => { const [y, m, d] = String(dataStr).slice(0, 10).split("-").map(Number); return new Date(y, m - 1, d).getDay(); };
 
 export default function Ranking() {
+  const hoje = new Date();
   const [ops, setOps] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [aba, setAba] = useState("times"); // times | ligas | ajustar
-  const [periodo, setPeriodo] = useState("total"); // total | ano | mes
-  const [ordem, setOrdem] = useState("lucro"); // lucro | pior | roi | jogos
+  const [aba, setAba] = useState("jogos"); // jogos | times | ligas | dias | ajustar
+  const [geral, setGeral] = useState(false);
+  const [ano, setAno] = useState(hoje.getFullYear());
+  const [mes, setMes] = useState(hoje.getMonth());
+  const [ordem, setOrdem] = useState("melhores"); // melhores | piores | roi
+  const [comBonus, setComBonus] = useState(false);
   const [soSemLiga, setSoSemLiga] = useState(true);
   const [edits, setEdits] = useState({});
   const [salvandoId, setSalvandoId] = useState(null);
   const [rate, setRate] = useState(null);
-  const [moeda, setMoeda] = useState("USD");
 
   useEffect(() => {
     const atualizar = async (forcar) => {
@@ -70,13 +77,14 @@ export default function Ranking() {
     return () => clearInterval(t);
   }, []);
   const usdToBrl = rate?.value || 5;
-  const fmt = (v) => (moeda === "USD" ? fmtUSD((Number(v) || 0) / usdToBrl) : fmtBRL(v));
+  const usdFmt = (brl) => { const v = (Number(brl) || 0) / usdToBrl; return `${v >= 0 ? "+" : "-"}${fmtUSD(Math.abs(v))}`; };
+  const brlFmt = (brl) => { const v = Number(brl) || 0; return `${v < 0 ? "-" : ""}${fmtBRL(Math.abs(v))}`; };
 
   const carregar = useCallback(async () => {
     setLoading(true);
     const { data } = await supabase
       .from("operacoes")
-      .select("id,data,descricao,tipo,apostado,lucro,status,evento_home,evento_away,evento_liga")
+      .select("id,data,descricao,tipo,apostado,lucro,status,fora_media,evento_home,evento_away,evento_liga")
       .eq("status", "finalizado")
       .order("data", { ascending: false });
     setOps(data || []);
@@ -84,10 +92,10 @@ export default function Ranking() {
   }, []);
   useEffect(() => { carregar(); }, [carregar]);
 
-  const hoje = new Date();
-  const anoStr = String(hoje.getFullYear());
-  const mesStr = `${anoStr}-${String(hoje.getMonth() + 1).padStart(2, "0")}`;
-  const noPeriodo = useCallback((o) => (periodo === "total" ? true : periodo === "ano" ? String(o.data).startsWith(anoStr) : String(o.data).startsWith(mesStr)), [periodo, anoStr, mesStr]);
+  const mudarMes = (d) => { let m = mes + d, a = ano; if (m < 0) { m = 11; a -= 1; } if (m > 11) { m = 0; a += 1; } setMes(m); setAno(a); };
+  const prefixoMes = `${ano}-${pad2(mes + 1)}`;
+  const noPeriodo = useCallback((o) => (geral || String(o.data).startsWith(prefixoMes)) && (comBonus || !o.fora_media), [geral, prefixoMes, comBonus]);
+  const periodoTxt = geral ? "geral" : MESES[mes];
 
   // nome mais usado de cada chave (pra exibir bonito)
   const nomes = useMemo(() => {
@@ -98,7 +106,6 @@ export default function Ranking() {
     return out;
   }, [ops]);
 
-  // liga mais comum de cada time (pra sugerir)
   const ligaDoTime = useMemo(() => {
     const cont = {};
     ops.forEach((o) => {
@@ -110,7 +117,6 @@ export default function Ranking() {
     return out;
   }, [ops]);
 
-  // liga já usada neste mesmo confronto (aprendizado)
   const ligaDoConfronto = useMemo(() => {
     const out = {};
     ops.forEach((o) => {
@@ -138,24 +144,36 @@ export default function Ranking() {
     return "";
   }, [ligaDoTime, ligaDoConfronto]);
 
+  const ordenar = (lista) => lista.sort((a, b) => (ordem === "piores" ? a.lucro - b.lucro : ordem === "roi" ? b.roi - a.roi : b.lucro - a.lucro));
+
   const agrupar = (chaveFn) => {
     const mapa = {};
     ops.filter(noPeriodo).forEach((o) => {
       chaveFn(o).forEach(({ k, nome }) => {
-        const m = (mapa[k] = mapa[k] || { nome, jogos: 0, lucro: 0, apostado: 0, vitorias: 0 });
+        const m = (mapa[k] = mapa[k] || { nome, jogos: 0, lucro: 0, apostado: 0 });
         m.jogos += 1; m.lucro += Number(o.lucro || 0); m.apostado += Number(o.apostado || 0);
-        if (Number(o.lucro || 0) > 0) m.vitorias += 1;
       });
     });
-    const lista = Object.values(mapa).map((m) => ({ ...m, roi: m.apostado > 0 ? (m.lucro / m.apostado) * 100 : 0 }));
-    lista.sort((a, b) => (ordem === "pior" ? a.lucro - b.lucro : ordem === "roi" ? b.roi - a.roi : ordem === "jogos" ? b.jogos - a.jogos : b.lucro - a.lucro));
-    return lista;
+    return ordenar(Object.values(mapa).map((m) => ({ ...m, roi: m.apostado > 0 ? (m.lucro / m.apostado) * 100 : 0 })));
   };
 
-  const rankTimes = useMemo(() => agrupar((o) => timesDaOp(o).map((t) => ({ k: norm(t), nome: nomes[norm(t)] || t }))), [ops, periodo, ordem, nomes]); // eslint-disable-line
-  const rankLigas = useMemo(() => agrupar((o) => (o.evento_liga ? [{ k: norm(o.evento_liga), nome: o.evento_liga.trim() }] : [])), [ops, periodo, ordem]); // eslint-disable-line
+  const rankTimes = useMemo(() => agrupar((o) => timesDaOp(o).map((t) => ({ k: norm(t), nome: nomes[norm(t)] || t }))), [ops, geral, ano, mes, ordem, comBonus, nomes]); // eslint-disable-line
+  const rankLigas = useMemo(() => agrupar((o) => (o.evento_liga ? [{ k: norm(o.evento_liga), nome: o.evento_liga.trim() }] : [])), [ops, geral, ano, mes, ordem, comBonus]); // eslint-disable-line
+  const rankJogos = useMemo(() => ordenar(ops.filter(noPeriodo).map((o) => ({
+    nome: o.descricao || "(sem descrição)", jogos: 1, lucro: Number(o.lucro || 0), apostado: Number(o.apostado || 0),
+    roi: Number(o.apostado) > 0 ? (Number(o.lucro || 0) / Number(o.apostado)) * 100 : 0, data: o.data, liga: o.evento_liga,
+  }))), [ops, geral, ano, mes, ordem, comBonus]); // eslint-disable-line
 
-  const semLiga = ops.filter((o) => !o.evento_liga).length;
+  const porDia = useMemo(() => {
+    const d = DIAS.map((nome, i) => ({ nome, i, jogos: 0, lucro: 0, apostado: 0, datas: new Set() }));
+    ops.filter(noPeriodo).forEach((o) => {
+      const x = d[diaSemana(o.data)];
+      x.jogos += 1; x.lucro += Number(o.lucro || 0); x.apostado += Number(o.apostado || 0); x.datas.add(String(o.data).slice(0, 10));
+    });
+    return d.map((x) => ({ ...x, diasAtivos: x.datas.size, mediaDia: x.datas.size ? x.lucro / x.datas.size : 0, mediaJogo: x.jogos ? x.lucro / x.jogos : 0 }));
+  }, [ops, geral, ano, mes, comBonus]); // eslint-disable-line
+
+  const semLiga = ops.filter((o) => !o.evento_liga && !o.fora_media).length;
   const sugestoes = ops.filter((o) => !o.evento_liga && sugerirLiga(o));
   const todosTimes = Object.values(nomes).sort();
   const todasLigas = [...new Set([...COMPETICOES, ...ops.map((o) => (o.evento_liga || "").trim()).filter(Boolean)])].sort();
@@ -191,82 +209,111 @@ export default function Ranking() {
     carregar();
   };
 
-  const botao = (ativo) => ({ padding: "6px 12px", borderRadius: 7, fontSize: 12, fontWeight: 600, border: `1px solid ${ativo ? "#00e676" : "#2a2f52"}`, background: ativo ? "rgba(0,230,118,.12)" : "transparent", color: ativo ? "#00e676" : "#8b90b3" });
+  const botao = (ativo) => ({ padding: "7px 13px", borderRadius: 8, fontSize: 12.5, fontWeight: 600, border: `1px solid ${ativo ? "#00e676" : "#2a2f52"}`, background: ativo ? "rgba(0,230,118,.12)" : "transparent", color: ativo ? "#00e676" : "#8b90b3" });
   const cor = (v) => (v >= 0 ? "#00e676" : "#ff5a6a");
+  const MEDALHA = ["#f5c518", "#c0c6d8", "#e8955a"];
 
-  const tabela = (lista, rotulo) => (
-    lista.length === 0 ? (
-      <div style={{ color: "#6b7099", fontSize: 13, padding: "18px 4px" }}>
-        {aba === "ligas" ? "Nenhuma liga definida ainda. Vá em \"Ajustar jogos\" e preencha a liga das operações." : "Nenhum time encontrado. O sistema lê nomes no formato \"Time A x Time B\" na descrição; use \"Ajustar jogos\" para corrigir os demais."}
+  // linha de ranking no estilo cartão: posição, nome, detalhes e lucro em US$ / R$
+  const linhaRank = (m, i) => (
+    <div key={m.nome + i + (m.data || "")} style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 12px", border: "1px solid #23274a", borderRadius: 12, background: "rgba(255,255,255,.02)" }}>
+      <div style={{ width: 34, height: 34, borderRadius: "50%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 13, background: i < 3 && ordem !== "piores" ? MEDALHA[i] : "#262a4d", color: i < 3 && ordem !== "piores" ? "#1a1a1a" : "#b4b9d6" }}>{i + 1}</div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontWeight: 800, color: "#fafafa", fontSize: 14, textTransform: "uppercase", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.nome}</div>
+        <div className="mono" style={{ fontSize: 11, color: "#8b90b3" }}>
+          {m.data ? `${String(m.data).slice(8, 10)}/${String(m.data).slice(5, 7)} · ` : ""}{m.jogos} jogo{m.jogos > 1 ? "s" : ""} · apostado {fmtUSD(m.apostado / usdToBrl)}{m.liga ? ` · ${m.liga}` : ""}
+        </div>
       </div>
-    ) : (
-      <div style={{ overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
-          <thead>
-            <tr style={{ color: "#8b90b3", fontSize: 10.5, textTransform: "uppercase", letterSpacing: 0.5, textAlign: "right" }}>
-              <th style={{ textAlign: "left", padding: "6px 8px" }}>#</th>
-              <th style={{ textAlign: "left", padding: "6px 8px" }}>{rotulo}</th>
-              <th style={{ padding: "6px 8px" }}>Jogos</th>
-              <th style={{ padding: "6px 8px" }}>Vitórias</th>
-              <th style={{ padding: "6px 8px" }}>Apostado</th>
-              <th style={{ padding: "6px 8px" }}>ROI</th>
-              <th style={{ padding: "6px 8px" }}>Lucro</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lista.map((m, i) => (
-              <tr key={m.nome + i} style={{ borderTop: "1px solid #23274a" }}>
-                <td className="mono" style={{ padding: "8px", color: "#6b7099" }}>{i + 1}</td>
-                <td style={{ padding: "8px", color: "#fafafa", fontWeight: 600 }}>{m.nome}</td>
-                <td className="mono" style={{ padding: "8px", textAlign: "right", color: "#b4b9d6" }}>{m.jogos}</td>
-                <td className="mono" style={{ padding: "8px", textAlign: "right", color: "#b4b9d6" }}>{m.vitorias}</td>
-                <td className="mono" style={{ padding: "8px", textAlign: "right", color: "#8b90b3" }}>{fmt(m.apostado)}</td>
-                <td className="mono" style={{ padding: "8px", textAlign: "right", color: cor(m.roi) }}>{m.roi.toFixed(1)}%</td>
-                <td className="mono" style={{ padding: "8px", textAlign: "right", color: cor(m.lucro), fontWeight: 700 }}>{m.lucro >= 0 ? "+" : ""}{fmt(m.lucro)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div style={{ textAlign: "right", flexShrink: 0 }}>
+        <div className="mono" style={{ fontSize: 15, fontWeight: 800, color: cor(m.lucro) }}>{usdFmt(m.lucro)}</div>
+        <div className="mono" style={{ fontSize: 11, color: "#8b90b3" }}>{brlFmt(m.lucro)} · {m.roi.toFixed(1)}%</div>
       </div>
-    )
+    </div>
   );
 
-  const listaAjuste = ops.filter((o) => !soSemLiga || !o.evento_liga).slice(0, 150);
+  const lista = (itens, vazio) => (itens.length === 0 ? <div style={{ color: "#6b7099", fontSize: 13, padding: "18px 4px" }}>{vazio}</div> : <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>{itens.map(linhaRank)}</div>);
+
+  const maxAbsDia = Math.max(1, ...porDia.map((d) => Math.abs(d.lucro)));
+  const diasComJogo = porDia.filter((d) => d.jogos > 0);
+  const melhorDia = diasComJogo.length ? diasComJogo.reduce((a, b) => (b.lucro > a.lucro ? b : a)) : null;
+  const piorDia = diasComJogo.length ? diasComJogo.reduce((a, b) => (b.lucro < a.lucro ? b : a)) : null;
+
+  const listaAjuste = ops.filter((o) => (!soSemLiga || !o.evento_liga) && !(soSemLiga && o.fora_media)).slice(0, 150);
+  const tituloAba = { jogos: "Ranking de jogos", times: "Ranking de times", ligas: "Ranking de ligas", dias: "Lucro por dia da semana", ajustar: "Ajustar jogos" }[aba];
+  const totalPeriodo = ops.filter(noPeriodo).length;
 
   return (
     <div>
       <datalist id="dl-times">{todosTimes.map((t) => <option key={t} value={t} />)}</datalist>
       <datalist id="dl-ligas">{todasLigas.map((t) => <option key={t} value={t} />)}</datalist>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
-        <Trophy size={18} color="#00e676" />
-        <div style={{ fontSize: 17, fontWeight: 800, color: "#fafafa" }}>Ranking</div>
-        <div style={{ flex: 1 }} />
-        <div style={{ display: "flex", gap: 4 }}>
-          {[["USD", "US$"], ["BRL", "R$"]].map(([v, l]) => <button key={v} onClick={() => setMoeda(v)} style={botao(moeda === v)}>{l}</button>)}
+      <div style={{ marginBottom: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <Trophy size={22} color="#f5c518" />
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#fafafa" }}>{tituloAba}{aba !== "ajustar" ? ` · ${periodoTxt}` : ""}</div>
         </div>
+        {aba !== "ajustar" && <div style={{ fontSize: 12.5, color: "#8b90b3", marginTop: 4 }}>{totalPeriodo} jogos finalizados · {ordem === "piores" ? "da maior perda ao menor lucro" : ordem === "roi" ? "do maior ao menor ROI" : "do maior lucro à maior perda"}</div>}
       </div>
 
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
-        {[["times", "Times"], ["ligas", "Ligas"], ["ajustar", `Ajustar jogos${semLiga ? ` (${semLiga} sem liga)` : ""}`]].map(([v, l]) => <button key={v} onClick={() => setAba(v)} style={botao(aba === v)}>{l}</button>)}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+        {[["jogos", "Jogos"], ["times", "Times"], ["ligas", "Ligas"], ["dias", "Dias da semana"], ["ajustar", `Ajustar${semLiga ? ` (${semLiga} sem liga)` : ""}`]].map(([v, l]) => <button key={v} onClick={() => setAba(v)} style={botao(aba === v)}>{l}</button>)}
       </div>
+
+      {aba !== "ajustar" && (
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <button onClick={() => { setGeral(false); mudarMes(-1); }} style={{ ...botao(false), padding: "6px 8px" }}><ChevronLeft size={14} /></button>
+            <button onClick={() => setGeral(false)} style={{ ...botao(!geral), textTransform: "capitalize", minWidth: 128 }}>{MESES[mes]} {ano}</button>
+            <button onClick={() => { setGeral(false); mudarMes(1); }} style={{ ...botao(false), padding: "6px 8px" }}><ChevronRight size={14} /></button>
+            <button onClick={() => setGeral(true)} style={botao(geral)}>Geral</button>
+          </div>
+          {aba !== "dias" && (
+            <div style={{ display: "flex", gap: 6 }}>
+              {[["melhores", "Melhores"], ["piores", "Piores"], ["roi", "ROI"]].map(([v, l]) => <button key={v} onClick={() => setOrdem(v)} style={botao(ordem === v)}>{l}</button>)}
+            </div>
+          )}
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#8b90b3", cursor: "pointer" }}>
+            <input type="checkbox" checked={comBonus} onChange={(e) => setComBonus(e.target.checked)} />
+            incluir bônus/cashback (fora da média)
+          </label>
+        </div>
+      )}
 
       {loading ? (
         <div style={{ color: "#6b7099", fontSize: 13 }}>Carregando…</div>
-      ) : aba !== "ajustar" ? (
+      ) : aba === "jogos" ? (
+        lista(rankJogos, "Nenhum jogo finalizado neste período.")
+      ) : aba === "times" ? (
+        <>
+          {lista(rankTimes, "Nenhum time encontrado neste período. O sistema lê nomes no formato \"Time A x Time B\" na descrição; use \"Ajustar\" para corrigir os demais.")}
+          <div style={{ fontSize: 10.5, color: "#6b7099", marginTop: 10 }}>O lucro de cada jogo conta para os dois times envolvidos.</div>
+        </>
+      ) : aba === "ligas" ? (
+        lista(rankLigas, "Nenhuma liga definida neste período. Vá em \"Ajustar\" e preencha a liga das operações.")
+      ) : aba === "dias" ? (
         <div style={cardBox}>
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
-            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <span style={{ fontSize: 11, color: "#6b7099", marginRight: 4 }}>Período</span>
-              {[["total", "Total"], ["ano", "Este ano"], ["mes", "Este mês"]].map(([v, l]) => <button key={v} onClick={() => setPeriodo(v)} style={botao(periodo === v)}>{l}</button>)}
+          {melhorDia && (
+            <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginBottom: 14, fontSize: 12.5, color: "#b4b9d6" }}>
+              <span>Melhor dia: <b style={{ color: "#00e676" }}>{melhorDia.nome}</b> ({usdFmt(melhorDia.lucro)})</span>
+              <span>Pior dia: <b style={{ color: "#ff5a6a" }}>{piorDia.nome}</b> ({usdFmt(piorDia.lucro)})</span>
             </div>
-            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-              <span style={{ fontSize: 11, color: "#6b7099", marginRight: 4 }}>Ordenar</span>
-              {[["lucro", "Mais lucro"], ["pior", "Mais prejuízo"], ["roi", "ROI"], ["jogos", "Jogos"]].map(([v, l]) => <button key={v} onClick={() => setOrdem(v)} style={botao(ordem === v)}>{l}</button>)}
-            </div>
+          )}
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {porDia.map((d) => (
+              <div key={d.nome}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 4 }}>
+                  <span style={{ fontWeight: 700, color: "#fafafa", fontSize: 13.5 }}>{d.nome}</span>
+                  <span className="mono" style={{ fontSize: 13.5, fontWeight: 800, color: d.jogos ? cor(d.lucro) : "#6b7099" }}>{d.jogos ? usdFmt(d.lucro) : "—"}</span>
+                </div>
+                <div style={{ height: 8, borderRadius: 4, background: "#1d2145", overflow: "hidden" }}>
+                  <div style={{ width: `${(Math.abs(d.lucro) / maxAbsDia) * 100}%`, height: "100%", background: d.lucro >= 0 ? "#00e676" : "#ff5a6a" }} />
+                </div>
+                <div className="mono" style={{ fontSize: 10.5, color: "#8b90b3", marginTop: 3 }}>
+                  {d.jogos} jogo{d.jogos === 1 ? "" : "s"} · {d.diasAtivos} dia{d.diasAtivos === 1 ? "" : "s"} · média/dia {d.diasAtivos ? usdFmt(d.mediaDia) : "—"} · média/jogo {d.jogos ? usdFmt(d.mediaJogo) : "—"}
+                </div>
+              </div>
+            ))}
           </div>
-          {aba === "times" ? tabela(rankTimes, "Time") : tabela(rankLigas, "Liga")}
-          {aba === "times" && <div style={{ fontSize: 10.5, color: "#6b7099", marginTop: 10 }}>O lucro de cada jogo conta para os dois times envolvidos. Só entram operações finalizadas.</div>}
+          <div style={{ fontSize: 10.5, color: "#6b7099", marginTop: 12 }}>Dia da semana pela data da operação. "Média/dia" divide o lucro pelo número de datas diferentes em que houve jogo naquele dia da semana.</div>
         </div>
       ) : (
         <div style={cardBox}>
@@ -291,8 +338,8 @@ export default function Ranking() {
               return (
                 <div key={o.id} style={{ border: "1px solid #23274a", borderRadius: 8, padding: 10, background: "rgba(255,255,255,.015)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 12, marginBottom: 8 }}>
-                    <span style={{ color: "#b4b9d6" }}><span className="mono" style={{ color: "#6b7099" }}>{String(o.data).slice(5).split("-").reverse().join("/")}</span> · {o.descricao || "(sem descrição)"}</span>
-                    <span className="mono" style={{ color: cor(o.lucro), fontWeight: 700, whiteSpace: "nowrap" }}>{Number(o.lucro) >= 0 ? "+" : ""}{fmt(o.lucro)}</span>
+                    <span style={{ color: "#b4b9d6" }}><span className="mono" style={{ color: "#6b7099" }}>{String(o.data).slice(5, 10).split("-").reverse().join("/")}</span> · {o.descricao || "(sem descrição)"}</span>
+                    <span className="mono" style={{ color: cor(o.lucro), fontWeight: 700, whiteSpace: "nowrap" }}>{usdFmt(o.lucro)}</span>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8 }}>
                     <input list="dl-times" value={v.home} onChange={(e) => setEdit(o, "home", e.target.value)} placeholder="Time 1" className="input-field" />

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "./supabase";
 import { buscarCotacao, lerCache } from "./cotacao";
+import { COMPETICOES } from "./ligas";
 import { ChevronDown, ChevronUp, X, ChevronLeft, ChevronRight, TrendingUp, Activity, Trash2, Plus, Check, RefreshCw, Clock, Pencil } from "lucide-react";
 
 
@@ -21,7 +22,7 @@ export default function Operacoes() {
   const [escopoMedia, setEscopoMedia] = useState("total"); // "mes" | "total"
   const [loading, setLoading] = useState(true);
   const [mostrarForm, setMostrarForm] = useState(false);
-  const [novo, setNovo] = useState({ data: hoje.toISOString().slice(0, 10), descricao: "", apostado: "", lucro: "", odd: "", modo: "finalizada", moeda: "BRL", bonus: false }); // modo: "finalizada" | "pendente"
+  const [novo, setNovo] = useState({ data: hoje.toISOString().slice(0, 10), descricao: "", apostado: "", lucro: "", odd: "", modo: "finalizada", moeda: "BRL", bonus: false, liga: "" }); // modo: "finalizada" | "pendente"
   const [resolvendoId, setResolvendoId] = useState(null);
   const [lucroManual, setLucroManual] = useState("");
   const [lucroManualMoeda, setLucroManualMoeda] = useState("BRL");
@@ -121,6 +122,7 @@ export default function Operacoes() {
       ? {
           data: novo.data,
           descricao: novo.descricao || null,
+          evento_liga: novo.liga.trim() || null,
           tipo: "manual",
           apostado: stake,
           lucro: 0,
@@ -134,6 +136,7 @@ export default function Operacoes() {
       : {
           data: novo.data,
           descricao: novo.descricao || null,
+          evento_liga: novo.liga.trim() || null,
           tipo: "manual",
           apostado: stake,
           lucro: (novo.lucro === "" ? 0 : Number(novo.lucro)) * fator + covTotal(),
@@ -145,7 +148,7 @@ export default function Operacoes() {
         };
     const { error } = await supabase.from("operacoes").insert(payload);
     if (!error) {
-      setNovo({ data: hoje.toISOString().slice(0, 10), descricao: "", apostado: "", lucro: "", odd: "", modo: "finalizada", moeda: "BRL", bonus: false });
+      setNovo({ data: hoje.toISOString().slice(0, 10), descricao: "", apostado: "", lucro: "", odd: "", modo: "finalizada", moeda: "BRL", bonus: false, liga: "" });
       setMostrarForm(false);
       setCoberturas([]);
       carregar();
@@ -677,11 +680,13 @@ export default function Operacoes() {
                 <SeletorMoedaMini value={novo.moeda} onChange={(m) => setNovo({ ...novo, moeda: m })} />
               </div>
             </Campo>
+            <Campo label="Liga (opcional)"><input type="text" list="dl-competicoes" value={novo.liga} onChange={(e) => setNovo({ ...novo, liga: e.target.value })} placeholder="ex: Champions League" className="input-field" /></Campo>
             <Campo label="Odd apostada"><input type="number" step="0.01" value={novo.odd} onChange={(e) => setNovo({ ...novo, odd: e.target.value })} placeholder="ex: 1.80" className="input-field" /></Campo>
             {novo.modo !== "pendente" && (
               <Campo label={`Lucro (${novo.moeda === "USD" ? "US$" : "R$"})`}><input type="number" step="0.01" value={novo.lucro} onChange={(e) => setNovo({ ...novo, lucro: e.target.value })} placeholder="0,00" className="input-field" /></Campo>
             )}
           </div>
+          <datalist id="dl-competicoes">{COMPETICOES.map((c) => <option key={c} value={c} />)}</datalist>
           <div style={{ marginBottom: 6 }}>{CoberturaForm()}</div>
           {novo.modo === "finalizada" && (
             <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "#f59e0b", marginBottom: 10, cursor: "pointer" }}>

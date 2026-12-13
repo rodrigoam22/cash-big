@@ -1,3 +1,4 @@
+import { COMPETICOES } from "./ligas";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { supabase } from "./supabase";
 import { buscarCotacao, lerCache } from "./cotacao";
@@ -56,6 +57,7 @@ export default function Calculadora() {
   const [targetTotal, setTargetTotal] = useState("1000");
   const [targetMoeda, setTargetMoeda] = useState("BRL");
   const [nomeCalculo, setNomeCalculo] = useState("");
+  const [ligaCalculo, setLigaCalculo] = useState("");
   const [calculoAtualId, setCalculoAtualId] = useState(null);
   const [salvos, setSalvos] = useState([]);
   const [mostrarSalvos, setMostrarSalvos] = useState(false);
@@ -322,7 +324,7 @@ export default function Calculadora() {
       evento_id: jogoInfo?.id || null,
       evento_home: jogoInfo?.home || null,
       evento_away: jogoInfo?.away || null,
-      evento_liga: jogoInfo?.liga || null,
+      evento_liga: jogoInfo?.liga || ligaCalculo.trim() || null,
       evento_data: jogoInfo?.data || null,
     });
     if (error) alert("Erro ao lançar operação: " + error.message);
@@ -376,6 +378,7 @@ export default function Calculadora() {
   const novoCalculo = () => {
     setCasas([novaCasa("Casa 1"), novaCasa("Casa 2"), novaCasa("Casa 3")]);
     setNomeCalculo("");
+    setLigaCalculo("");
     setCalculoAtualId(null);
   };
 
@@ -724,6 +727,16 @@ export default function Calculadora() {
           className="input-field"
           style={{ maxWidth: 280 }}
         />
+        <input
+          list="dl-competicoes"
+          value={ligaCalculo}
+          onChange={(e) => setLigaCalculo(e.target.value)}
+          placeholder="liga (ex: Champions League)"
+          title="Fica salva na operação e alimenta o Ranking por liga"
+          className="input-field"
+          style={{ maxWidth: 210 }}
+        />
+        <datalist id="dl-competicoes">{COMPETICOES.map((c) => <option key={c} value={c} />)}</datalist>
         <button onClick={salvar} style={{ display: "flex", alignItems: "center", gap: 5, padding: "7px 14px", borderRadius: 6, fontSize: 12.5, fontWeight: 500, background: "#00e676", color: "#0b0e1d", border: "none" }}>
           <Save size={13} /> salvar
         </button>

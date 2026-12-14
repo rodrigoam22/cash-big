@@ -161,8 +161,8 @@ export default function Operacoes() {
   };
 
   const [modoDetalhado, setModoDetalhado] = useState(false);
-  const [statusPontas, setStatusPontas] = useState({}); // { label: "ganhou" | "perdeu" | "anulado" }
-  const [stakesCorrigidas, setStakesCorrigidas] = useState({}); // { label: "valor real digitado" }
+  const [statusPontas, setStatusPontas] = useState({}); // { índice da ponta: "ganhou" | "perdeu" | "anulado" }
+  const [stakesCorrigidas, setStakesCorrigidas] = useState({}); // { índice da ponta: "valor real digitado" }
   const [coberturas, setCoberturas] = useState([]); // [{ odd, stake, moeda, resultado }]
   const coberturaAtiva = coberturas.length > 0;
 
@@ -273,13 +273,13 @@ export default function Operacoes() {
     </div>
   );
 
-  const confirmarResolucao = async (op, opcaoEscolhida, lucroOverride) => {
+  const confirmarResolucao = async (op, opcaoEscolhida, lucroOverride, idxEscolhida) => {
     const fatorManual = lucroManualMoeda === "USD" ? usdToBrl : 1;
     const base = lucroOverride !== null && lucroOverride !== "" ? Number(lucroOverride) * fatorManual : opcaoEscolhida.lucro;
     const covLucro = covTotal();
     const { error } = await supabase.from("operacoes").update({
       status: "finalizado",
-      escolhida: opcaoEscolhida.label,
+      escolhida: idxEscolhida != null ? `Ponta ${idxEscolhida + 1} · ${opcaoEscolhida.label}` : opcaoEscolhida.label,
       lucro: base + covLucro,
       lucro_base: base,
       ...payloadCobertura(),
@@ -314,12 +314,12 @@ export default function Operacoes() {
     const opcoes = op.opcoes || [];
     const n = opcoes.length || 1;
     const apostadoTotal = Number(op.apostado || 0);
-    return opcoes.map((o) => {
+    return opcoes.map((o, idx) => {
       const temExato = o.stakeBRL != null && o.payoutBRL != null;
-      const corrigida = stakesCorrigidas[o.label];
+      const corrigida = stakesCorrigidas[idx];
       const stakeBRL = corrigida !== undefined && corrigida !== "" ? Number(corrigida) : (temExato ? Number(o.stakeBRL) : apostadoTotal / n);
       const payoutBRL = temExato ? Number(o.payoutBRL) : Number(o.lucro || 0) + apostadoTotal;
-      return { ...o, stakeBRL, payoutBRL, temExato, estimado: !temExato };
+      return { ...o, idx, stakeBRL, payoutBRL, temExato, estimado: !temExato };
     });
   };
 
@@ -329,7 +329,7 @@ export default function Operacoes() {
     const opcoes = pontasComValores(op);
     let total = 0;
     for (const o of opcoes) {
-      const st = statusPontas[o.label] || "perdeu";
+      const st = statusPontas[o.idx] || "perdeu";
       if (st === "ganhou") total += Number(o.payoutBRL || 0);
       else if (st === "anulado") total += Number(o.stakeBRL || 0);
       else total += Number(o.cashbackBRL || 0); // perdeu: só soma o cashback dela, se tiver
@@ -342,7 +342,7 @@ export default function Operacoes() {
     const base = calcularLucroDetalhado(op);
     const covLucro = covTotal();
     const escolhidaResumo = (op.opcoes || [])
-      .map((o) => `${o.label}: ${statusPontas[o.label] || "perdeu"}`)
+      .map((o, i) => `Ponta ${i + 1} · ${o.label}: ${statusPontas[i] || "perdeu"}`)
       .join(", ");
     const { error } = await supabase.from("operacoes").update({
       status: "finalizado",
@@ -405,7 +405,7 @@ export default function Operacoes() {
             const pontas = pontasComValores(op);
             const stTotal = pontas.reduce((acc, o) => acc + Number(o.stakeBRL || 0), 0);
             const retorno = (o) => {
-              const st = statusPontas[o.label] || "perdeu";
+              const st = statusPontas[o.idx] || "perdeu";
               return st === "ganhou" ? Number(o.payoutBRL || 0) : st === "anulado" ? Number(o.stakeBRL || 0) : Number(o.cashbackBRL || 0);
             };
             const totalGanho = pontas.reduce((acc, o) => acc + retorno(o), 0);
@@ -436,8 +436,8 @@ export default function Operacoes() {
                             <div style={{ fontSize: 10, color: "#f59e0b", marginBottom: 3 }}>Stake estimada: {fmt(o.stakeBRL)} — corrigir pra real (R$):</div>
                             <input
                               type="number" step="0.01"
-                              value={stakesCorrigidas[o.label] ?? ""}
-                              onChange={(e) => setStakesCorrigidas((prev) => ({ ...prev, [o.label]: e.target.value }))}
+                              value={stakesCorrigidas[i] ?? ""}
+                              onChange={(e) => setStakesCorrigidas((prev) => ({ ...prev, [i]: e.target.value }))}
                               placeholder="valor real (R$)"
                               className="input-field"
                               style={{ fontSize: 11, padding: "4px 8px" }}
@@ -446,11 +446,11 @@ export default function Operacoes() {
                         )}
                       </div>
                       {opcoesRes.map((opt) => {
-                        const ativo = (statusPontas[o.label] || "perdeu") === opt.v;
+                        const ativo = (statusPontas[i] || "perdeu") === opt.v;
                         return (
                           <button
                             key={opt.v}
-                            onClick={() => setStatusPontas((prev) => ({ ...prev, [o.label]: opt.v }))}
+                            onClick={() => setStatusPontas((prev) => ({ ...prev, [i]: opt.v }))}
                             style={{ textAlign: "left", padding: "10px 12px", borderRadius: 8, fontSize: 12.5, fontWeight: 600, color: "#e4e4e7", background: ativo ? `${opt.cor}1f` : "#161a33", border: `1px solid ${ativo ? opt.cor : "#23274a"}`, borderLeft: `4px solid ${opt.cor}`, boxShadow: ativo ? `0 0 12px ${opt.cor}33` : "none" }}
                           >
                             {opt.label}
@@ -486,7 +486,7 @@ export default function Operacoes() {
             {(op.opcoes || []).map((o, i) => (
               <button
                 key={i}
-                onClick={() => confirmarResolucao(op, o, lucroManual)}
+                onClick={() => confirmarResolucao(op, o, lucroManual, i)}
                 style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", borderRadius: 6, border: "1px solid #2a2f52", background: "#0b0e1d", color: "#e4e4e7", fontSize: 12.5 }}
               >
                 <span style={{ textAlign: "left" }}>
@@ -586,7 +586,7 @@ export default function Operacoes() {
             {(o.opcoes || []).length > 0 && (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 10, marginBottom: 12 }}>
                 {(o.opcoes || []).map((p, i) => {
-                  const bateu = o.escolhida && o.escolhida === p.label;
+                  const bateu = !!o.escolhida && (o.escolhida === `Ponta ${i + 1} · ${p.label}` || (o.escolhida === p.label && (o.opcoes || []).findIndex((q) => q.label === p.label) === i));
                   return (
                     <div key={i} style={{ padding: 12, borderRadius: 10, background: "#12152b", border: `1px solid ${bateu ? "#00e676" : "#23274a"}` }}>
                       <div style={{ fontSize: 10, color: "#8b90b3", fontWeight: 700, marginBottom: 4 }}>PONTA {i + 1}{bateu ? " · BATEU" : ""}</div>
